@@ -27,6 +27,9 @@ on:
     - ".github/workflows/mirror-binaries.yml"
     - "binaries.yml"
 
+permissions:
+  contents: read
+
 jobs:
   prompt-for-input:
     if: github.event_name == 'push'
@@ -45,14 +48,16 @@ jobs:
       contents: write
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        persist-credentials: false
 
     - name: Install dependencies
-      run: npm install js-yaml
+      run: npm install --no-save js-yaml@4.1.1
 
     - name: Set binary config
       id: config
-      uses: actions/github-script@v7
+      uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
       with:
         script: |
           const { getBinaryConfig } = require('./.github/workflows/scripts/release-utils.js');
@@ -64,20 +69,28 @@ jobs:
     - name: Download and compress binary
       id: download
       run: |
-        curl -L "${{ steps.config.outputs.url }}" -o "${{ steps.config.outputs.filename }}"
-        zip -9 "${{ steps.config.outputs.compressed }}" "${{ steps.config.outputs.filename }}"
-        echo "compressed_path=${{ steps.config.outputs.compressed }}" >> $GITHUB_OUTPUT
+        curl -L "${STEPS_CONFIG_OUTPUTS_URL}" -o "${STEPS_CONFIG_OUTPUTS_FILENAME}"
+        zip -9 "${STEPS_CONFIG_OUTPUTS_COMPRESSED}" "${STEPS_CONFIG_OUTPUTS_FILENAME}"
+        echo "compressed_path=${STEPS_CONFIG_OUTPUTS_COMPRESSED}" >> "${GITHUB_OUTPUT}"
+      env:
+        STEPS_CONFIG_OUTPUTS_URL: ${{ steps.config.outputs.url }}
+        STEPS_CONFIG_OUTPUTS_FILENAME: ${{ steps.config.outputs.filename }}
+        STEPS_CONFIG_OUTPUTS_COMPRESSED: ${{ steps.config.outputs.compressed }}
 
     - name: Check for existing release and update
       if: github.ref == 'refs/heads/main'
       id: check_release
-      uses: actions/github-script@v7
+      uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+      env:
+        TAG_VERSION: ${{ github.event.inputs.tag_version }}
+        BINARY_TYPE: ${{ github.event.inputs.binary_type }}
+        BINARY_VERSION: ${{ github.event.inputs.version }}
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
         script: |
           console.log('Running on main branch, proceeding with release operations...');
           const { generateReleaseBody } = require('./.github/workflows/scripts/release-utils.js');
-          const tagName = `v${{ github.event.inputs.tag_version }}`;
+          const tagName = `v${process.env.TAG_VERSION}`;
           const dateString = new Date().toISOString().split('T')[0];
           let releaseId, uploadUrl, releaseExists = false;
 
@@ -101,8 +114,8 @@ jobs:
               repo: context.repo.repo,
               release_id: releaseId,
               body: generateReleaseBody(
-                '${{ github.event.inputs.binary_type }}',
-                '${{ github.event.inputs.version }}',
+                process.env.BINARY_TYPE,
+                process.env.BINARY_VERSION,
                 dateString,
                 existingVersions
               )
@@ -125,12 +138,16 @@ jobs:
       if: github.ref == 'refs/heads/main' && steps.check_release.outputs.release_exists !=
         'true'
       id: create_release
-      uses: actions/github-script@v7
+      uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+      env:
+        TAG_VERSION: ${{ github.event.inputs.tag_version }}
+        BINARY_TYPE: ${{ github.event.inputs.binary_type }}
+        BINARY_VERSION: ${{ github.event.inputs.version }}
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
         script: |
           const { generateReleaseBody } = require('./.github/workflows/scripts/release-utils.js');
-          const tagName = `v${{ github.event.inputs.tag_version }}`;
+          const tagName = `v${process.env.TAG_VERSION}`;
           const dateString = new Date().toISOString().split('T')[0];
           let releaseId, uploadUrl;
 
@@ -153,8 +170,8 @@ jobs:
             tag_name: tagName,
             name: tagName,
             body: generateReleaseBody(
-              '${{ github.event.inputs.binary_type }}',
-              '${{ github.event.inputs.version }}',
+              process.env.BINARY_TYPE,
+              process.env.BINARY_VERSION,
               dateString,
               []
             )
@@ -166,14 +183,16 @@ jobs:
 
     - name: Delete existing asset if it exists
       if: github.ref == 'refs/heads/main'
-      uses: actions/github-script@v7
+      uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
       continue-on-error: true
+      env:
+        RELEASE_ID: ${{ steps.check_release.outputs.release_id }}
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
         script: |
           const { getBinaryConfig } = require('./.github/workflows/scripts/release-utils.js');
           const config = getBinaryConfig(context.payload.inputs.binary_type, context.payload.inputs.version);
-          const releaseId = '${{ steps.check_release.outputs.release_id }}';
+          const releaseId = process.env.RELEASE_ID;
 
           if (releaseId) {
             try {
@@ -223,14 +242,16 @@ jobs:
 
     - name: Upload ZIP asset to release
       if: github.ref == 'refs/heads/main'
-      uses: actions/github-script@v7
+      uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+      env:
+        RELEASE_ID: ${{ steps.check_release.outputs.release_id }}
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
         script: |
           const fs = require('fs');
           const { getBinaryConfig } = require('./.github/workflows/scripts/release-utils.js');
           const config = getBinaryConfig(context.payload.inputs.binary_type, context.payload.inputs.version);
-          const releaseId = '${{ steps.check_release.outputs.release_id }}';
+          const releaseId = process.env.RELEASE_ID;
 
           if (releaseId) {
             try {
@@ -257,12 +278,14 @@ jobs:
 
     - name: Update release description
       if: github.ref == 'refs/heads/main'
-      uses: actions/github-script@v7
+      uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+      env:
+        RELEASE_ID: ${{ steps.check_release.outputs.release_id }}
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
         script: |
           const { generateEnhancedReleaseDescription } = require('./.github/workflows/scripts/release-utils.js');
-          const releaseId = '${{ steps.check_release.outputs.release_id }}';
+          const releaseId = process.env.RELEASE_ID;
 
           if (releaseId) {
             try {
